@@ -290,9 +290,9 @@ TaskbarRoom TaskbarView::Room(const RECT& taskbar, UINT dpi) const {
     return {std::min(LeftReserved(dpi), end), end};
 }
 
-void TaskbarView::Place() {
+bool TaskbarView::Place() {
     // While dragged, the mouse decides.
-    if (pressed_ && dragging_) return;
+    if (pressed_ && dragging_) return false;
     RECT taskbar;
     GetWindowRect(taskbar_, &taskbar);
     const UINT dpi = GetDpiForWindow(taskbar_);
@@ -318,9 +318,14 @@ void TaskbarView::Place() {
     RECT current;
     GetWindowRect(window_, &current);
     MapWindowPoints(nullptr, taskbar_, reinterpret_cast<POINT*>(&current), 2);
-    if (size.cx == size_.cx && size.cy == size_.cy && current.left == position.x && current.top == position.y) return;
+    // The real size, not the last one set: Windows resizes the view by itself
+    // when the taskbar changes DPI.
+    const bool resized = size.cx != size_.cx || size.cy != size_.cy || current.right - current.left != size.cx ||
+                         current.bottom - current.top != size.cy;
+    if (!resized && current.left == position.x && current.top == position.y) return false;
     size_ = size;
     SetWindowPos(window_, HWND_TOP, position.x, position.y, size.cx, size.cy, SWP_NOACTIVATE);
+    return resized;
 }
 
 void TaskbarView::Render() {
@@ -376,16 +381,15 @@ void TaskbarView::Render() {
 void TaskbarView::Update(const MiniLines& lines, const MiniLines& widest) {
     if (!window_) return;
     if (!IsWindow(taskbar_)) {
-        Close();  // Explorer restarted; the app shows it again on TaskbarCreated.
+        Close();  // Explorer restarted; the app opens it again on the new taskbar.
         return;
     }
     if (!(widest == widest_)) {
         widest_ = widest;
         dpi_ = 0;  // Measure again.
     }
-    const SIZE previous = size_;
-    Place();
-    if (lines == lines_ && previous.cx == size_.cx && previous.cy == size_.cy) return;
+    const bool resized = Place();
+    if (lines == lines_ && !resized) return;
     lines_ = lines;
     Render();
 }
@@ -406,6 +410,13 @@ LRESULT CALLBACK TaskbarView::WindowProc(HWND window, UINT message, WPARAM wPara
 
 LRESULT TaskbarView::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
+        case WM_NCDESTROY: {
+            // The taskbar went away and took the view with it.
+            HWND window = window_;
+            window_ = nullptr;
+            pressed_ = dragging_ = false;
+            return DefWindowProcW(window, message, wParam, lParam);
+        }
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
         case WM_LBUTTONDOWN: {

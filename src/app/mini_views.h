@@ -48,12 +48,19 @@ std::vector<HWND> FindTaskbars();
 
 class TaskbarView {
 public:
+    TaskbarView() = default;
+    // A window left behind would stay drawn on the taskbar until Vela exits.
+    ~TaskbarView() { Close(); }
+    TaskbarView(const TaskbarView&) = delete;
+    TaskbarView& operator=(const TaskbarView&) = delete;
+
     std::function<void(POINT)> onMenu;
     std::function<void()> onOpenPanel;
     // After a drag: the new spot and, for Custom, the 96-DPI offset.
     std::function<void(TaskbarSpot, int)> onPlaced;
 
     bool IsOpen() const { return window_ != nullptr; }
+    HWND taskbar() const { return taskbar_; }
     // False when the taskbar could not be found.
     bool Show(HINSTANCE instance, HWND taskbar, const MiniLines& lines, const MiniLines& widest, TaskbarSpot spot,
               int offset);
@@ -70,7 +77,8 @@ private:
     LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
     RECT NotifyRect(const RECT& taskbar, UINT dpi) const;
     // Follows the notification area as it grows or the taskbar moves.
-    void Place();
+    // True when the view changed size and has to be drawn again.
+    bool Place();
     void Render();
     TaskbarRoom Room(const RECT& taskbar, UINT dpi) const;
     bool IsHorizontal() const;

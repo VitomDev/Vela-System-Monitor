@@ -50,6 +50,10 @@ private:
     void RestartTimer();
     // Opens or closes the floating widget and the taskbar view as set.
     void ApplyMiniViews();
+    // One view on each chosen taskbar, keeping those already in place.
+    void SyncTaskbarViews(const MiniLines& lines, const MiniLines& widest);
+    // Syncs the views a moment from now, once Explorer has moved its taskbars.
+    void ScheduleViewSync();
     uint32_t MiniMetrics() const;
 
     bool ApplySettings(const Settings& settings, bool autostart, std::wstring& error);
@@ -81,7 +85,8 @@ private:
     FloatingWidget floating_;
     // One per chosen screen.
     std::vector<std::unique_ptr<TaskbarView>> taskbarViews_;
-    void CloseTaskbarViews();
+    bool syncingViews_ = false;
+    int viewSyncsLeft_ = 0;
 };
 
 }  // namespace vela

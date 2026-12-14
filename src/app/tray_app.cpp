@@ -9,6 +9,8 @@
 #include <commctrl.h>
 #include <windowsx.h>
 
+#include <algorithm>
+
 namespace vela {
 
 namespace {
@@ -17,7 +19,9 @@ constexpr UINT WM_APP_TRAY = WM_APP + 10;
 constexpr UINT WM_APP_OPEN_PANEL = WM_APP + 14;
 
 constexpr UINT_PTR kSampleTimer = 1;
+constexpr UINT_PTR kViewSyncTimer = 2;
 constexpr UINT kPanelIntervalMs = 1000;
+constexpr UINT kViewSyncDelayMs = 400;
 
 enum MenuId {
     kMenuOpen = 1,
@@ -246,11 +250,12 @@ void TrayApp::Sample() {
     }
     // Processes are only read while the panel is open.
     if (panel_.IsOpen()) panel_.Update(snapshot_, processSampler_.Sample(gpuSampler_.IsOpen() ? &gpuByProcess_ : nullptr));
-    if (floating_.IsOpen() || !taskbarViews_.empty()) {
+    if (floating_.IsOpen() || settings_.taskbar) {
         const MiniLines lines = MiniText(snapshot_, MiniMetrics());
         const MiniLines widest = WidestMiniText(MiniMetrics());
         floating_.Update(lines, widest);
-        for (auto& view : taskbarViews_) view->Update(lines, widest);
+        // Also recovers a view whose taskbar was replaced.
+        SyncTaskbarViews(lines, widest);
     }
 }
 
@@ -271,14 +276,35 @@ void TrayApp::ApplyMiniViews() {
     } else {
         floating_.Close();
     }
-    CloseTaskbarViews();
-    if (!settings_.taskbar) return;
-    const std::vector<HWND> taskbars = FindTaskbars();
-    for (size_t i = 0; i < taskbars.size() && i < 32; ++i) {
-        // Si la pantalla elegida ya no está conectada, se usa la principal.
-        const bool chosen = (settings_.taskbarScreens >> i) & 1;
-        const bool fallback = i == 0 && !(settings_.taskbarScreens & ((1ull << taskbars.size()) - 1));
-        if (!chosen && !fallback) continue;
+    SyncTaskbarViews(lines, widest);
+}
+
+void TrayApp::SyncTaskbarViews(const MiniLines& lines, const MiniLines& widest) {
+    // Opening, moving and closing views sends messages to Explorer, and other
+    // messages can arrive meanwhile: never start again halfway through.
+    if (exiting_ || syncingViews_) return;
+    syncingViews_ = true;
+
+    std::vector<HWND> chosen;
+    if (settings_.taskbar) {
+        const std::vector<HWND> taskbars = FindTaskbars();
+        for (size_t i = 0; i < taskbars.size() && i < 32; ++i) {
+            // Si la pantalla elegida ya no está conectada, se usa la principal.
+            const bool fallback = i == 0 && !(settings_.taskbarScreens & ((1ull << taskbars.size()) - 1));
+            if (((settings_.taskbarScreens >> i) & 1) || fallback) chosen.push_back(taskbars[i]);
+        }
+    }
+
+    std::erase_if(taskbarViews_, [&](const std::unique_ptr<TaskbarView>& view) {
+        return !view->IsOpen() || std::find(chosen.begin(), chosen.end(), view->taskbar()) == chosen.end();
+    });
+    for (HWND taskbar : chosen) {
+        auto existing = std::find_if(taskbarViews_.begin(), taskbarViews_.end(),
+                                     [&](const auto& view) { return view->taskbar() == taskbar; });
+        if (existing != taskbarViews_.end()) {
+            (*existing)->Show(instance_, taskbar, lines, widest, settings_.taskbarSpot, settings_.taskbarOffset);
+            continue;
+        }
         auto view = std::make_unique<TaskbarView>();
         view->onMenu = [this](POINT point) { ShowTrayMenu(point); };
         view->onOpenPanel = [this] { TogglePanel(); };
@@ -288,16 +314,18 @@ void TrayApp::ApplyMiniViews() {
             settings_.Save();
             for (auto& other : taskbarViews_) other->SetSpot(spot, offset);
         };
-        if (view->Show(instance_, taskbars[i], lines, widest, settings_.taskbarSpot, settings_.taskbarOffset)) {
+        if (view->Show(instance_, taskbar, lines, widest, settings_.taskbarSpot, settings_.taskbarOffset)) {
             taskbarViews_.push_back(std::move(view));
         }
     }
-    if (taskbarViews_.empty()) Notify(L"Vela could not find the taskbar to show its numbers there.");
+    syncingViews_ = false;
 }
 
-void TrayApp::CloseTaskbarViews() {
-    for (auto& view : taskbarViews_) view->Close();
-    taskbarViews_.clear();
+void TrayApp::ScheduleViewSync() {
+    // Again a little later: Explorer can take a while to settle after a game
+    // changes the resolution. Each new change starts the wait over.
+    viewSyncsLeft_ = 3;
+    SetTimer(window_, kViewSyncTimer, kViewSyncDelayMs, nullptr);
 }
 
 // --- Settings ----------------------------------------------------------------
@@ -314,6 +342,9 @@ bool TrayApp::ApplySettings(const Settings& settings, bool autostart, std::wstri
     }
     UpdateTrayIcon(true);
     ApplyMiniViews();
+    if (settings_.taskbar && taskbarViews_.empty()) {
+        Notify(L"Vela could not find the taskbar to show its numbers there.");
+    }
     RestartTimer();
     return true;
 }
@@ -338,8 +369,10 @@ void TrayApp::Exit() {
     panel_.onClosed = nullptr;
     panel_.Close();
     floating_.Close();
-    CloseTaskbarViews();
+    // Mid-sync the list is in use; its views close with the app.
+    if (!syncingViews_) taskbarViews_.clear();
     KillTimer(window_, kSampleTimer);
+    KillTimer(window_, kViewSyncTimer);
     if (displayNotification_) UnregisterPowerSettingNotification(displayNotification_);
     displayNotification_ = nullptr;
     vitool_tray::NotifyIcon(NIM_DELETE, &icon_);
@@ -363,12 +396,16 @@ LRESULT TrayApp::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == taskbarCreatedMessage_ && taskbarCreatedMessage_ != 0) {
         // Explorer restarted: a new taskbar, so the taskbar view moves into it.
         AddTrayIcon();
-        ApplyMiniViews();
+        ScheduleViewSync();
         return 0;
     }
     switch (message) {
         case WM_TIMER:
             if (wParam == kSampleTimer) Sample();
+            if (wParam == kViewSyncTimer) {
+                if (--viewSyncsLeft_ <= 0) KillTimer(window_, kViewSyncTimer);
+                ApplyMiniViews();
+            }
             return 0;
         case WM_APP_TRAY:
             switch (LOWORD(lParam)) {
@@ -410,8 +447,12 @@ LRESULT TrayApp::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             // Light or dark taskbar, or a new icon size.
             UpdateTrayIcon(true);
             // Una pantalla conectada o quitada cambia las barras de tareas.
-            if (message == WM_DISPLAYCHANGE) ApplyMiniViews();
-            for (auto& view : taskbarViews_) view->Redraw();
+            // Not from here: this message can arrive while the views are being
+            // moved, and Explorer has not resized its taskbars yet.
+            if (message == WM_DISPLAYCHANGE) ScheduleViewSync();
+            if (!syncingViews_) {
+                for (auto& view : taskbarViews_) view->Redraw();
+            }
             return 0;
         case WM_CLOSE:  // Sent by the installer before upgrading or uninstalling.
         case WM_ENDSESSION:
