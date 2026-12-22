@@ -199,6 +199,31 @@ TEST(MiniTextFitsTheWidestLines) {
     }
 }
 
+TEST(NoRateIsWiderThanTheRoomKept) {
+    // Measured with the font of the views, from bytes to terabytes per second.
+    HDC dc = CreateCompatibleDC(nullptr);
+    HFONT font = CreateFontW(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
+    HGDIOBJ previous = SelectObject(dc, font);
+    const auto width = [dc](const std::wstring& text) {
+        SIZE size{};
+        GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
+        return size.cx;
+    };
+    const LONG room = width(WidestMiniText(metric::kNetwork).first);
+    std::wstring tooWide;
+    Snapshot s;
+    for (double rate = 1; rate < 1e12; rate *= 1.0004) {
+        s.networkDown = s.networkUp = static_cast<uint64_t>(rate);
+        const std::wstring text = MiniText(s, metric::kNetwork).first;
+        if (width(text) > room) tooWide = text;
+    }
+    SelectObject(dc, previous);
+    DeleteObject(font);
+    DeleteDC(dc);
+    CHECK(FormatRate((100ull << 20) - 1) == L"100.0 MB/s");
+    CHECK(tooWide.empty());
+}
+
 TEST(GpuIsAsBusyAsItsBusiestEngine) {
     const std::wstring engine3d = L"_luid_0x00000000_0x0000D1C5_phys_0_eng_0_engtype_3D";
     const std::wstring video = L"_luid_0x00000000_0x0000D1C5_phys_0_eng_5_engtype_VideoDecode";

@@ -126,12 +126,14 @@ MiniLines MiniText(const Snapshot& s, uint32_t metrics) {
 }
 
 MiniLines WidestMiniText(uint32_t metrics) {
+    // Just under 100 MB/s rounds to "100.0 MB/s", longer than any other rate.
+    constexpr uint64_t kLongestRate = (100ull << 20) - 1;
     Snapshot widest;
     widest.cpuPercent = 100;
     widest.memoryUsed = widest.memoryTotal = 1;
     widest.diskRatesKnown = true;
-    widest.diskRead = 888ull << 20;
-    widest.networkDown = widest.networkUp = 888ull << 20;
+    widest.diskRead = kLongestRate;
+    widest.networkDown = widest.networkUp = kLongestRate;
     widest.battery = {true, 100, false, false, -1};
     widest.gpu = {true, true, 100, 0, 0};
     return MiniText(widest, metrics);
