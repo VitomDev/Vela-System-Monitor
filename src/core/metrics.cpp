@@ -32,6 +32,19 @@ uint64_t RatePerSecond(uint64_t before, uint64_t after, uint64_t elapsedMs) {
     return (after - before) * 1000 / elapsedMs;
 }
 
+AdapterBytes TrafficBetween(const std::vector<AdapterBytes>& before, const std::vector<AdapterBytes>& after) {
+    AdapterBytes moved;
+    for (const AdapterBytes& now : after) {
+        for (const AdapterBytes& then : before) {
+            if (then.index != now.index) continue;
+            // Back to zero: the adapter was reset.
+            if (now.received >= then.received) moved.received += now.received - then.received;
+            if (now.sent >= then.sent) moved.sent += now.sent - then.sent;
+        }
+    }
+    return moved;
+}
+
 BatteryInfo BatteryFromPowerStatus(const SYSTEM_POWER_STATUS& status) {
     BatteryInfo battery;
     // 128: no system battery; 255: unknown status.

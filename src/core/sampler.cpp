@@ -42,21 +42,21 @@ void Sampler::FindNetworkInterfaces() {
     FreeMibTable(table);
 }
 
-bool Sampler::ReadNetwork(uint64_t& received, uint64_t& sent) {
+std::vector<AdapterBytes> Sampler::ReadNetwork() {
     if (interfaces_.empty() || GetTickCount64() - interfacesFoundAt_ > kInterfaceRefreshMs) FindNetworkInterfaces();
-    received = sent = 0;
+    std::vector<AdapterBytes> adapters;
+    adapters.reserve(interfaces_.size());
     for (uint32_t index : interfaces_) {
         MIB_IF_ROW2 row{};
         row.InterfaceIndex = index;
         if (GetIfEntry2(&row) != NO_ERROR) {
             // An adapter went away: look again next time.
             interfacesFoundAt_ = 0;
-            return false;
+            continue;
         }
-        received += row.InOctets;
-        sent += row.OutOctets;
+        adapters.push_back({index, row.InOctets, row.OutOctets});
     }
-    return true;
+    return adapters;
 }
 
 bool Sampler::ReadDiskCounters(uint64_t& read, uint64_t& written) {
@@ -89,18 +89,11 @@ Snapshot Sampler::Sample() {
         snapshot.memoryUsed = memory.ullTotalPhys - memory.ullAvailPhys;
     }
 
-    uint64_t received = 0, sent = 0;
-    if (ReadNetwork(received, sent)) {
-        if (!first_) {
-            snapshot.networkDown = RatePerSecond(received_, received, elapsed);
-            snapshot.networkUp = RatePerSecond(sent_, sent, elapsed);
-        }
-        received_ = received;
-        sent_ = sent;
-    } else {
-        // The adapter set changed: start counting again from the next reading.
-        received_ = sent_ = UINT64_MAX;
-    }
+    std::vector<AdapterBytes> network = ReadNetwork();
+    const AdapterBytes moved = TrafficBetween(network_, network);
+    snapshot.networkDown = RatePerSecond(0, moved.received, elapsed);
+    snapshot.networkUp = RatePerSecond(0, moved.sent, elapsed);
+    network_ = std::move(network);
 
     snapshot.diskLetter = diskRoot_[0];
     ULARGE_INTEGER free{}, total{};

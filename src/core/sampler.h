@@ -22,14 +22,13 @@ public:
 
 private:
     void FindNetworkInterfaces();
-    bool ReadNetwork(uint64_t& received, uint64_t& sent);
+    std::vector<AdapterBytes> ReadNetwork();
     bool ReadDiskCounters(uint64_t& read, uint64_t& written);
 
     bool first_ = true;
     uint64_t lastTick_ = 0;
     CpuTimes cpu_;
-    uint64_t received_ = 0;
-    uint64_t sent_ = 0;
+    std::vector<AdapterBytes> network_;
     uint64_t diskRead_ = 0;
     uint64_t diskWritten_ = 0;
 

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace vela {
 
@@ -50,6 +51,16 @@ double CpuPercent(const CpuTimes& before, const CpuTimes& after);
 // Per-second rate of a cumulative counter. A counter that went back (an
 // adapter was reset or removed) counts as no traffic.
 uint64_t RatePerSecond(uint64_t before, uint64_t after, uint64_t elapsedMs);
+
+// What one network adapter has moved since it started.
+struct AdapterBytes {
+    uint32_t index = 0;
+    uint64_t received = 0;
+    uint64_t sent = 0;
+};
+// What the adapters moved between two readings. One that was not in the first
+// adds nothing yet: its total is from before.
+AdapterBytes TrafficBetween(const std::vector<AdapterBytes>& before, const std::vector<AdapterBytes>& after);
 
 BatteryInfo BatteryFromPowerStatus(const SYSTEM_POWER_STATUS& status);
 

@@ -103,6 +103,17 @@ TEST(RatesArePerSecond) {
     CHECK(RatePerSecond(0, 100, 0) == 0);
 }
 
+TEST(NewAdaptersAddNoFalsePeak) {
+    const std::vector<AdapterBytes> before{{1, 1000, 100}, {2, 5000, 500}};
+    // Adapter 3 appears with everything it moved since it was turned on.
+    AdapterBytes moved = TrafficBetween(before, {{1, 1500, 120}, {2, 5000, 500}, {3, 9'000'000, 8'000'000}});
+    CHECK(moved.received == 500 && moved.sent == 20);
+    // Adapter 2 leaves and 1 starts over: neither counts, nor hides the other.
+    moved = TrafficBetween(before, {{1, 10, 200}});
+    CHECK(moved.received == 0 && moved.sent == 100);
+    CHECK(TrafficBetween({}, before).received == 0);
+}
+
 TEST(FormatsBytesRatesAndDurations) {
     CHECK(FormatBytes(0) == L"0 B");
     CHECK(FormatBytes(999) == L"999 B");
