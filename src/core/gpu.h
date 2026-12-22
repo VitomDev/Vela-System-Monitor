@@ -26,13 +26,38 @@ struct GpuEngineUsage {
 };
 GpuEngineUsage SumGpuEngines(const std::vector<std::pair<std::wstring, double>>& instances);
 
-// True when the PC has a hardware GPU (not only the software renderer).
-// Checked once.
+// Dedicated memory in use from the "GPU Adapter Memory" instances of one
+// adapter, "luid_0x..._0x...". False when none belongs to it.
+bool SumGpuMemory(const std::vector<std::pair<std::wstring, double>>& instances, const std::wstring& luid, uint64_t& used);
+
+// Lets something that failed be tried again, but not on every reading.
+class SlowRetry {
+public:
+    static constexpr uint64_t kIntervalMs = 60'000;
+
+    // True the first time, then once per interval.
+    bool Due(uint64_t nowMs) {
+        if (tried_ && nowMs - triedAt_ < kIntervalMs) return false;
+        tried_ = true;
+        triedAt_ = nowMs;
+        return true;
+    }
+    void Reset() { tried_ = false; }
+
+private:
+    bool tried_ = false;
+    uint64_t triedAt_ = 0;
+};
+
+// True when the PC has a hardware GPU (not only the software renderer). Once
+// found it is not checked again; until then, now and then: its driver may
+// still be starting.
 bool HasGpu();
 
 // Reads the GPU counters Windows keeps for Task Manager. Opened on the first
 // Sample() and released by Close(), so it costs nothing while no view shows
 // the GPU. Utilization needs two readings: the first one reports zero.
+// A driver restart or update gives the GPU a new id: it is opened again.
 class GpuSampler {
 public:
     GpuSampler() = default;
@@ -51,7 +76,8 @@ private:
     void* query_ = nullptr;
     void* engines_ = nullptr;
     void* memory_ = nullptr;
-    bool failed_ = false;
+    SlowRetry openRetry_;
+    SlowRetry searchRetry_;
     // The GPU with the most dedicated memory: the one whose memory is shown.
     std::wstring mainLuid_;
     uint64_t mainMemory_ = 0;

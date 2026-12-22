@@ -240,6 +240,27 @@ TEST(GpuIsAsBusyAsItsBusiestEngine) {
     CHECK((GpuInfo{true, true, 0, 512, 2048}.MemoryPercent() == 25));
 }
 
+TEST(GpuMemoryBelongsToOneAdapter) {
+    const std::vector<std::pair<std::wstring, double>> instances{{L"luid_0x00000000_0x0000D1C5_phys_0", 100},
+                                                                 {L"luid_0x00000000_0x0000D1C5_phys_1", 50},
+                                                                 {L"luid_0x00000000_0x0000AAAA_phys_0", 7}};
+    uint64_t used = 0;
+    CHECK(SumGpuMemory(instances, L"luid_0x00000000_0x0000D1C5", used) && used == 150);
+    // The driver restarted and the GPU has another id: not found, rather than zero in silence.
+    CHECK(!SumGpuMemory(instances, L"luid_0x00000000_0x0000BBBB", used) && used == 0);
+    CHECK(!SumGpuMemory(instances, L"", used));
+}
+
+TEST(FailuresAreRetriedSlowly) {
+    SlowRetry retry;
+    CHECK(retry.Due(0));
+    CHECK(!retry.Due(2'000) && !retry.Due(59'999));
+    CHECK(retry.Due(60'000));
+    CHECK(!retry.Due(62'000));
+    retry.Reset();
+    CHECK(retry.Due(62'000));
+}
+
 TEST(HistoryKeepsTheLastReadingsScaled) {
     History history;
     CHECK(history.Values(HistorySeries::Cpu).empty());

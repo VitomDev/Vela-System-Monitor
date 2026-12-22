@@ -39,6 +39,18 @@ GpuEngineUsage SumGpuEngines(const std::vector<std::pair<std::wstring, double>>&
     return usage;
 }
 
+bool SumGpuMemory(const std::vector<std::pair<std::wstring, double>>& instances, const std::wstring& luid, uint64_t& used) {
+    used = 0;
+    if (luid.empty()) return false;
+    bool found = false;
+    for (const auto& [name, value] : instances) {
+        if (name.rfind(luid, 0) != 0) continue;
+        found = true;
+        used += static_cast<uint64_t>(value);
+    }
+    return found;
+}
+
 namespace {
 
 // The hardware GPU with the most dedicated memory, as its counter instance
@@ -67,31 +79,32 @@ bool FindMainGpu(std::wstring& luidName, uint64_t& memory) {
 }  // namespace
 
 bool HasGpu() {
-    static const bool has = [] {
+    static bool has = false;
+    static SlowRetry retry;
+    if (!has && retry.Due(GetTickCount64())) {
         std::wstring luid;
         uint64_t memory = 0;
-        return FindMainGpu(luid, memory);
-    }();
+        has = FindMainGpu(luid, memory);
+    }
     return has;
 }
 
 GpuSampler::~GpuSampler() { Close(); }
 
 bool GpuSampler::Open() {
-    if (failed_) return false;
+    if (!openRetry_.Due(GetTickCount64())) return false;
     FindMainGpu(mainLuid_, mainMemory_);
     PDH_HQUERY query = nullptr;
     PDH_HCOUNTER engines = nullptr, memory = nullptr;
     if (mainLuid_.empty() || PdhOpenQueryW(nullptr, 0, &query) != ERROR_SUCCESS) {
-        failed_ = true;
         return false;
     }
     if (PdhAddEnglishCounterW(query, L"\\GPU Engine(*)\\Utilization Percentage", 0, &engines) != ERROR_SUCCESS) {
-        PdhCloseQuery(query);
-        failed_ = true;  // Windows 10 before 1709 has no GPU counters.
+        PdhCloseQuery(query);  // Windows 10 before 1709 has no GPU counters.
         return false;
     }
     PdhAddEnglishCounterW(query, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &memory);
+    openRetry_.Reset();
     query_ = query;
     engines_ = engines;
     memory_ = memory;
@@ -112,7 +125,10 @@ GpuInfo GpuSampler::Sample(std::unordered_map<uint32_t, double>* byProcess) {
     info.present = true;
     info.memoryTotal = mainMemory_;
     if (fresh) return info;  // Utilization is measured from the next reading.
-    if (PdhCollectQueryData(static_cast<PDH_HQUERY>(query_)) != ERROR_SUCCESS) return info;
+    if (PdhCollectQueryData(static_cast<PDH_HQUERY>(query_)) != ERROR_SUCCESS) {
+        if (searchRetry_.Due(GetTickCount64())) Close();  // Opened again on the next reading.
+        return info;
+    }
 
     // Every instance of a wildcard counter, as (name, value) pairs.
     const auto read = [this](void* counter) {
@@ -139,10 +155,11 @@ GpuInfo GpuSampler::Sample(std::unordered_map<uint32_t, double>* byProcess) {
     info.measured = true;
     info.percent = usage.total;
     if (byProcess) *byProcess = std::move(usage.byProcess);
-    if (memory_) {
-        for (const auto& [name, value] : read(memory_)) {
-            if (name.rfind(mainLuid_, 0) == 0) info.memoryUsed += static_cast<uint64_t>(value);
-        }
+    if (memory_ && !SumGpuMemory(read(memory_), mainLuid_, info.memoryUsed) && searchRetry_.Due(GetTickCount64())) {
+        // The stored GPU is gone. Only a new id is worth opening again for.
+        std::wstring luid;
+        uint64_t memory = 0;
+        if (FindMainGpu(luid, memory) && luid != mainLuid_) Close();
     }
     return info;
 }
