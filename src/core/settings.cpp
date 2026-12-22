@@ -86,6 +86,25 @@ bool Settings::Save(const wchar_t* keyPath) const {
     return saved;
 }
 
+Settings MergeSettings(const Settings& before, const Settings& edited, const Settings& now) {
+    Settings merged = now;
+    const auto take = [&](auto member) {
+        if (!(edited.*member == before.*member)) merged.*member = edited.*member;
+    };
+    take(&Settings::trayIcon);
+    take(&Settings::intervalSeconds);
+    take(&Settings::panelMetrics);
+    take(&Settings::miniMetrics);
+    take(&Settings::alerts);
+    take(&Settings::graphs);
+    take(&Settings::floating);
+    take(&Settings::taskbar);
+    take(&Settings::taskbarScreens);
+    take(&Settings::taskbarSpot);
+    // Positions are never edited there: only dragging changes them.
+    return merged;
+}
+
 bool ConsumeFirstRun(const wchar_t* keyPath) {
     DWORD shown = 0;
     DWORD size = sizeof(shown);

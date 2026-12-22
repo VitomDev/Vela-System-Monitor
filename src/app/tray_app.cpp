@@ -351,9 +351,13 @@ bool TrayApp::ApplySettings(const Settings& settings, bool autostart, std::wstri
 
 void TrayApp::OpenSettings() {
     panel_.Close();
+    // The widget, the taskbar view and the menu still work while it is open.
     ShowSettingsDialog(instance_, window_, settings_,
-                       [this](const Settings& settings, bool autostart, std::wstring& error) {
-                           return ApplySettings(settings, autostart, error);
+                       [this, before = settings_, autostartBefore = IsAutostartEnabled()](
+                           const Settings& settings, bool autostart, std::wstring& error) mutable {
+                           const Settings merged = MergeSettings(before, settings, settings_);
+                           before = settings;
+                           return ApplySettings(merged, autostart == autostartBefore ? IsAutostartEnabled() : autostart, error);
                        });
     TrimWorkingSet();
 }

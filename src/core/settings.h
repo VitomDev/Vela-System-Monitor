@@ -53,6 +53,10 @@ struct Settings {
     bool Save(const wchar_t* keyPath = kSettingsKey) const;
 };
 
+// `now` plus what changed between `before` and `edited`: the Settings window
+// must not undo a widget moved or an option switched while it was open.
+Settings MergeSettings(const Settings& before, const Settings& edited, const Settings& now);
+
 // True only the first time it is called for a settings key, so Vela can
 // introduce itself on its very first launch. Uninstalling removes the key.
 bool ConsumeFirstRun(const wchar_t* keyPath = kSettingsKey);

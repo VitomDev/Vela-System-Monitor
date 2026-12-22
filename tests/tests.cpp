@@ -493,6 +493,31 @@ TEST(SettingsPersist) {
     RegDeleteTreeW(HKEY_CURRENT_USER, kTestSettingsKey);
 }
 
+TEST(SettingsWindowKeepsChangesMadeMeanwhile) {
+    Settings before;
+    before.taskbarSpot = TaskbarSpot::Clock;
+    before.floating = true;
+    // Edited in the window: the interval and the alerts.
+    Settings edited = before;
+    edited.intervalSeconds = 5;
+    edited.alerts = true;
+    // Meanwhile: widget and taskbar view dragged, widget switched off in the menu.
+    Settings now = before;
+    now.floatingPosition = POINT{10, 20};
+    now.taskbarSpot = TaskbarSpot::Custom;
+    now.taskbarOffset = 640;
+    now.floating = false;
+    Settings merged = MergeSettings(before, edited, now);
+    CHECK(merged.intervalSeconds == 5 && merged.alerts);
+    CHECK(merged.floatingPosition && merged.floatingPosition->x == 10 && !merged.floating);
+    CHECK(merged.taskbarSpot == TaskbarSpot::Custom && merged.taskbarOffset == 640);
+    // What the window does change wins.
+    edited.taskbarSpot = TaskbarSpot::Left;
+    edited.panelMetrics = metric::kCpu;
+    merged = MergeSettings(before, edited, now);
+    CHECK(merged.taskbarSpot == TaskbarSpot::Left && merged.panelMetrics == metric::kCpu);
+}
+
 TEST(InvalidStoredSettingsFallBackToDefaults) {
     HKEY key;
     CHECK(RegCreateKeyExW(HKEY_CURRENT_USER, kTestSettingsKey, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) == ERROR_SUCCESS);
