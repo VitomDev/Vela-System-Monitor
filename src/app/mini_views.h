@@ -30,6 +30,7 @@ private:
     static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
     void RefreshStyle();
+    void FreeFont();
     int Scale(int value) const;
 
     HWND window_ = nullptr;

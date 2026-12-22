@@ -250,10 +250,11 @@ void TrayApp::Sample() {
     }
     // Processes are only read while the panel is open.
     if (panel_.IsOpen()) panel_.Update(snapshot_, processSampler_.Sample(gpuSampler_.IsOpen() ? &gpuByProcess_ : nullptr));
-    if (floating_.IsOpen() || settings_.taskbar) {
+    if (settings_.floating || settings_.taskbar) {
         const MiniLines lines = MiniText(snapshot_, MiniMetrics());
         const MiniLines widest = WidestMiniText(MiniMetrics());
-        floating_.Update(lines, widest);
+        // Also opens it again when another program closed it.
+        if (settings_.floating) floating_.Show(instance_, settings_.floatingPosition, lines, widest);
         // Also recovers a view whose taskbar was replaced.
         SyncTaskbarViews(lines, widest);
     }

@@ -148,8 +148,13 @@ void FloatingWidget::Update(const MiniLines& lines, const MiniLines& widest) {
 
 void FloatingWidget::Close() {
     if (!window_) return;
-    DestroyWindow(window_);
+    HWND window = window_;
     window_ = nullptr;
+    DestroyWindow(window);
+    FreeFont();
+}
+
+void FloatingWidget::FreeFont() {
     if (font_) DeleteObject(font_);
     font_ = nullptr;
 }
@@ -163,6 +168,13 @@ LRESULT CALLBACK FloatingWidget::WindowProc(HWND window, UINT message, WPARAM wP
 
 LRESULT FloatingWidget::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
+        case WM_NCDESTROY: {
+            // Closed by another program; the app opens it again.
+            HWND window = window_;
+            window_ = nullptr;
+            FreeFont();
+            return DefWindowProcW(window, message, wParam, lParam);
+        }
         case WM_PAINT: {
             PAINTSTRUCT paint;
             HDC dc = BeginPaint(window_, &paint);
