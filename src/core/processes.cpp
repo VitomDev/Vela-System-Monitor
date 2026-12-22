@@ -46,11 +46,13 @@ EndResult EndProcesses(const std::vector<ProcessId>& processes) {
     EndResult result;
     for (const ProcessId& id : processes) {
         bool gone = false;
-        HANDLE process = OpenListedProcess(id, PROCESS_TERMINATE, gone);
+        HANDLE process = OpenListedProcess(id, PROCESS_TERMINATE | SYNCHRONIZE, gone);
         if (gone) {
             ++result.gone;
         } else if (process && TerminateProcess(process, 1)) {
             ++result.ended;
+        } else if (process && WaitForSingleObject(process, 100) == WAIT_OBJECT_0) {
+            ++result.gone;  // It was already ending, along with its parent.
         } else {
             ++result.failed;
         }
