@@ -1,11 +1,21 @@
 #pragma once
 
+#include <windows.h>
+
 #include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace vela {
+
+// One process. Windows reuses ids, so the start time tells it from a later one.
+struct ProcessId {
+    uint32_t pid = 0;
+    int64_t createTime = 0;
+
+    bool operator==(const ProcessId&) const = default;
+};
 
 // Usage of all processes that share an executable name, like Task Manager's
 // app groups: twelve browser processes count as one line.
@@ -16,13 +26,25 @@ struct ProcessUsage {
     uint64_t memory = 0;    // Private working set, as Task Manager shows
     uint64_t ioRate = 0;    // File and device reads plus writes, bytes per second
     double gpuPercent = 0;  // Busiest GPU engine, 0-100
-    std::vector<uint32_t> pids;
+    std::vector<ProcessId> pids;
 };
 
 enum class ProcessMetric { Cpu, Memory, Io, Gpu };
 
 // The `count` largest by `metric`, largest first; ties keep name order.
 std::vector<ProcessUsage> TopProcesses(std::vector<ProcessUsage> processes, ProcessMetric metric, size_t count);
+
+// Opens a process only if it is still the one that was listed. Null when it
+// ended (`gone`) or when Windows does not allow it.
+HANDLE OpenListedProcess(const ProcessId& id, DWORD access, bool& gone);
+
+// Ends exactly these processes. One that had already ended is not a failure.
+struct EndResult {
+    size_t ended = 0;
+    size_t gone = 0;
+    size_t failed = 0;
+};
+EndResult EndProcesses(const std::vector<ProcessId>& processes);
 
 // Raw per-process counters, as one system call returns them for every process.
 struct ProcessCounters {

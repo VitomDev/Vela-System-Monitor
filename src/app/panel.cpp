@@ -434,20 +434,10 @@ void Panel::SetStatus(std::wstring status) {
 
 namespace {
 
-// Ends every process of a group; the count that could not be ended.
-size_t EndProcesses(const std::vector<uint32_t>& pids) {
-    size_t failed = 0;
-    for (uint32_t pid : pids) {
-        HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
-        if (!process || !TerminateProcess(process, 1)) ++failed;
-        if (process) CloseHandle(process);
-    }
-    return failed;
-}
-
-bool OpenFileLocation(const std::vector<uint32_t>& pids) {
-    for (uint32_t pid : pids) {
-        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+bool OpenFileLocation(const std::vector<ProcessId>& pids) {
+    for (const ProcessId& id : pids) {
+        bool gone = false;
+        HANDLE process = OpenListedProcess(id, 0, gone);
         if (!process) continue;
         wchar_t path[MAX_PATH * 2];
         DWORD size = static_cast<DWORD>(std::size(path));
@@ -474,7 +464,8 @@ void Panel::ShowProcessMenu(POINT point) {
     const ProcessLine line = lines_[index];
     enum { kEnd = 1, kLocation };
     HMENU menu = CreatePopupMenu();
-    const std::wstring end = L"End " + line.exe;
+    const std::wstring end = L"End " + line.exe +
+                             (line.pids.size() > 1 ? L" (" + std::to_wstring(line.pids.size()) + L" processes)\u2026" : L"");
     AppendMenuW(menu, MF_STRING, kEnd, end.c_str());
     AppendMenuW(menu, MF_STRING, kLocation, L"Open file location");
     POINT screen = point;
@@ -483,15 +474,36 @@ void Panel::ShowProcessMenu(POINT point) {
     DestroyMenu(menu);
     if (!window_) return;
     if (command == kEnd) {
-        const size_t failed = EndProcesses(line.pids);
-        SetStatus(failed == 0 ? L"Ended " + line.exe + L"."
-                              : L"Could not end " + line.exe + L": it may need administrator rights.");
+        EndLine(line);
     } else if (command == kLocation) {
         if (OpenFileLocation(line.pids)) {
             Close();
         } else {
             SetStatus(L"Windows does not let Vela see where " + line.exe + L" is.");
         }
+    }
+}
+
+void Panel::EndLine(const ProcessLine& line) {
+    const size_t count = line.pids.size();
+    if (count > 1) {
+        const std::wstring question = L"End the " + std::to_wstring(count) + L" processes named " + line.exe +
+                                      L"?\n\nAnything not saved in any of them will be lost.";
+        asking_ = true;
+        const int answer = MessageBoxW(window_, question.c_str(), L"Vela System Monitor", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2);
+        asking_ = false;
+        // The panel can be closed from the tray meanwhile: that is not a yes.
+        if (!window_ || answer != IDOK) return;
+    }
+    const EndResult result = EndProcesses(line.pids);
+    if (result.failed) {
+        SetStatus((count > 1 ? L"Could not end " + std::to_wstring(result.failed) + L" of " + std::to_wstring(count) + L" "
+                             : std::wstring(L"Could not end ")) +
+                  line.exe + L": administrator rights may be needed.");
+    } else if (result.ended == 0) {
+        SetStatus(line.exe + L" had already ended.");
+    } else {
+        SetStatus(L"Ended " + line.exe + (result.ended > 1 ? L" (" + std::to_wstring(result.ended) + L")." : L"."));
     }
 }
 
@@ -652,7 +664,7 @@ LRESULT Panel::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             // Windows refused it the foreground it was never active: it stays.
             if (LOWORD(wParam) != WA_INACTIVE) {
                 activated_ = true;
-            } else if (activated_) {
+            } else if (activated_ && !asking_) {
                 PostMessageW(window_, WM_CLOSE, 0, 0);
             }
             return 0;

@@ -24,6 +24,41 @@ std::vector<ProcessUsage> TopProcesses(std::vector<ProcessUsage> processes, Proc
     return processes;
 }
 
+HANDLE OpenListedProcess(const ProcessId& id, DWORD access, bool& gone) {
+    gone = false;
+    HANDLE process = OpenProcess(access | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id.pid);
+    if (!process) {
+        gone = GetLastError() == ERROR_INVALID_PARAMETER;  // No such process
+        return nullptr;
+    }
+    FILETIME created, exited, kernel, user;
+    DWORD exitCode = 0;
+    if (GetProcessTimes(process, &created, &exited, &kernel, &user) && GetExitCodeProcess(process, &exitCode)) {
+        const int64_t createTime = (static_cast<int64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+        if (createTime == id.createTime && exitCode == STILL_ACTIVE) return process;
+        gone = true;
+    }
+    CloseHandle(process);
+    return nullptr;
+}
+
+EndResult EndProcesses(const std::vector<ProcessId>& processes) {
+    EndResult result;
+    for (const ProcessId& id : processes) {
+        bool gone = false;
+        HANDLE process = OpenListedProcess(id, PROCESS_TERMINATE, gone);
+        if (gone) {
+            ++result.gone;
+        } else if (process && TerminateProcess(process, 1)) {
+            ++result.ended;
+        } else {
+            ++result.failed;
+        }
+        if (process) CloseHandle(process);
+    }
+    return result;
+}
+
 std::vector<ProcessUsage> ProcessUsageCalculator::Update(const std::vector<ProcessCounters>& counters, uint64_t elapsedMs,
                                                          unsigned processors) {
     // Grouped case-insensitively by name, in name order.
@@ -36,7 +71,7 @@ std::vector<ProcessUsage> ProcessUsageCalculator::Update(const std::vector<Proce
         ProcessUsage& group = groups[key];
         if (group.name.empty()) group.name = process.name;
         ++group.count;
-        group.pids.push_back(process.pid);
+        group.pids.push_back({process.pid, process.createTime});
         group.memory += process.memory;
         group.gpuPercent += process.gpuPercent;
 

@@ -41,7 +41,7 @@ struct ProcessLine {
     std::wstring value;
     int barPercent = 0;
     std::wstring exe;  // The group's executable name
-    std::vector<uint32_t> pids;
+    std::vector<ProcessId> pids;
 
     bool operator==(const ProcessLine&) const = default;
 };
@@ -93,6 +93,8 @@ private:
     void PaintLine(HDC dc, const ProcessLine& line, const RECT& rect);
     void PaintGraph(HDC dc, const std::vector<float>& values, const RECT& rect, COLORREF color);
     void ShowProcessMenu(POINT point);
+    // Asks first when more than one process would end.
+    void EndLine(const ProcessLine& line);
     void SetStatus(std::wstring status);
 
     HWND window_ = nullptr;
@@ -109,6 +111,7 @@ private:
     std::wstring status_;  // Shown in the footer of a top list
     int hot_ = -1;
     bool activated_ = false;
+    bool asking_ = false;  // A question of its own has the focus: stay open
 
     Theme theme_{};
     HFONT titleFont_ = nullptr;

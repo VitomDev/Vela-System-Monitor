@@ -330,6 +330,34 @@ TEST(ProcessSamplerSeesThisProcess) {
     CHECK(found);
 }
 
+TEST(EndsOnlyTheListedProcess) {
+    // A harmless process of our own to end.
+    wchar_t command[] = L"ping.exe -n 60 127.0.0.1";
+    STARTUPINFOW startup{sizeof(startup)};
+    PROCESS_INFORMATION child{};
+    CHECK(CreateProcessW(nullptr, command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child));
+    CloseHandle(child.hThread);
+    ProcessId listed{};
+    ProcessSampler sampler;
+    for (const ProcessUsage& process : sampler.Sample()) {
+        for (const ProcessId& id : process.pids) {
+            if (id.pid == child.dwProcessId) listed = id;
+        }
+    }
+    // Same id, other start time: Windows gave the id to another program.
+    const EndResult reused = EndProcesses({{listed.pid, listed.createTime - 1}});
+    const bool survived = WaitForSingleObject(child.hProcess, 200) == WAIT_TIMEOUT;
+    const EndResult ended = EndProcesses({listed});
+    const bool stopped = WaitForSingleObject(child.hProcess, 5000) == WAIT_OBJECT_0;
+    const EndResult again = EndProcesses({listed});
+    if (!stopped) TerminateProcess(child.hProcess, 1);
+    CloseHandle(child.hProcess);
+    CHECK(listed.createTime != 0);
+    CHECK(reused.gone == 1 && reused.ended == 0 && survived);
+    CHECK(ended.ended == 1 && ended.failed == 0 && stopped);
+    CHECK(again.gone == 1 && again.failed == 0);
+}
+
 // --- Panel and tray icon ------------------------------------------------------------------------
 
 TEST(PanelRowsDescribeTheSnapshot) {
