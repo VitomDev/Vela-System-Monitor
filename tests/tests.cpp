@@ -298,6 +298,11 @@ TEST(AlertsWarnOnceForSustainedHighUsage) {
     s.cpuPercent = 95;
     alerts.Update(s, 820'000);
     CHECK(alerts.Update(s, 851'000) == metric::kCpu);
+    // Switched off and on again: it starts from scratch.
+    alerts.Update(s, 860'000);
+    alerts.Reset();
+    CHECK(alerts.Update(s, 900'000) == 0);
+    CHECK(alerts.Update(s, 930'000) == metric::kCpu);
     // A short spike never warns.
     UsageAlerts spike;
     s.cpuPercent = 99;

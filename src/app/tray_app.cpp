@@ -331,6 +331,8 @@ void TrayApp::ScheduleViewSync() {
 // --- Settings ----------------------------------------------------------------
 
 bool TrayApp::ApplySettings(const Settings& settings, bool autostart, std::wstring& error) {
+    // Switched on again: what was high back then does not count.
+    if (settings.alerts && !settings_.alerts) alerts_.Reset();
     settings_ = settings;
     if (!settings_.Save()) {
         error = L"Could not save the settings.";
